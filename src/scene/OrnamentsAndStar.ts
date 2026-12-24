@@ -1,8 +1,11 @@
 import * as THREE from 'three';
 import { THEMES, type ThemeId } from '../config/themes';
+import { TREE_STYLES, type TreeStyleId } from '../config/styles';
+import { generateOrnamentPositions } from './treeGenerators';
 
 interface OrnamentItem {
-  treePos: THREE.Vector3;
+  fromTreePos: THREE.Vector3;
+  toTreePos: THREE.Vector3;
   galaxyPos: THREE.Vector3;
   baseScale: number;
   phase: number;
@@ -37,7 +40,6 @@ const CRYSTAL_ORB_FRAGMENT = /* glsl */ `
     vec3 n = normalize(vNormalView);
     vec3 v = normalize(vViewDir);
     float ndotv = clamp(dot(n, v), 0.0, 1.0);
-    // 晶莹水晶宝石质感：亮丽内部柔光 + 白金菲涅尔光泽 + 顶部高光点
     float fresnel = pow(1.0 - ndotv, 2.2);
     vec3 lightDir = normalize(vec3(0.45, 0.72, 0.55));
     vec3 halfVec = normalize(lightDir + v);
@@ -91,6 +93,26 @@ const STAR_GLOW_FRAGMENT = /* glsl */ `
   }
 `;
 
+function createHeartTopperGeometry(): THREE.ExtrudeGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(0, -0.34);
+  shape.bezierCurveTo(-0.08, -0.24, -0.44, -0.02, -0.42, 0.22);
+  shape.bezierCurveTo(-0.4, 0.44, -0.14, 0.48, 0, 0.28);
+  shape.bezierCurveTo(0.14, 0.48, 0.4, 0.44, 0.42, 0.22);
+  shape.bezierCurveTo(0.44, -0.02, 0.08, -0.24, 0, -0.34);
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.14,
+    bevelEnabled: true,
+    bevelSegments: 4,
+    steps: 1,
+    bevelSize: 0.055,
+    bevelThickness: 0.055
+  });
+  geo.center();
+  return geo;
+}
+
 export class OrnamentsAndStar {
   readonly group = new THREE.Group();
   private readonly ornamentsMesh: THREE.InstancedMesh;
@@ -98,8 +120,10 @@ export class OrnamentsAndStar {
   private readonly ornamentMat: THREE.ShaderMaterial;
 
   private readonly starGroup = new THREE.Group();
+  private readonly starSculpture = new THREE.Group();
   private readonly starOuter: THREE.Mesh;
   private readonly starInner: THREE.Mesh;
+  private readonly heartTopper: THREE.Mesh;
   private readonly starRingA: THREE.Mesh;
   private readonly starRingB: THREE.Mesh;
   private readonly starFlare: THREE.Mesh;
@@ -108,16 +132,24 @@ export class OrnamentsAndStar {
   private readonly starRingMat: THREE.MeshBasicMaterial;
 
   private readonly dummy = new THREE.Object3D();
+  private readonly tmpTree = new THREE.Vector3();
   private readonly tmpVec = new THREE.Vector3();
   private readonly targetStarColor = new THREE.Color();
   private ornamentTargetColors: THREE.Color[] = [];
   private ornamentCurrentColors: THREE.Color[] = [];
 
-  constructor(ornamentCount: number, initialTheme: ThemeId) {
+  private currentStyle: TreeStyleId;
+  private morphProgress = 1;
+  private readonly morphDuration = 1.05;
+  private heartBlend = 0;
+
+  constructor(ornamentCount: number, initialStyle: TreeStyleId, initialTheme: ThemeId) {
+    this.currentStyle = initialStyle;
+    this.heartBlend = TREE_STYLES[initialStyle].topper === 'heart' ? 1 : 0;
+
     const palette = THEMES[initialTheme];
     this.targetStarColor.set(palette.star);
 
-    // 1. 晶莹发光宝石挂饰（纯正无共振随机黄金分布，绝不形成笨重珠链、暗夜绝不发黑）
     const sphereGeo = new THREE.IcosahedronGeometry(0.072, 2);
     this.ornamentMat = new THREE.ShaderMaterial({
       vertexShader: CRYSTAL_ORB_VERTEX,
@@ -131,17 +163,9 @@ export class OrnamentsAndStar {
     this.ornamentsMesh = new THREE.InstancedMesh(sphereGeo, this.ornamentMat, ornamentCount);
     this.ornamentsMesh.frustumCulled = false;
 
-    const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+    const initialPositions = generateOrnamentPositions(initialStyle, ornamentCount);
     for (let i = 0; i < ornamentCount; i += 1) {
-      // 底部多、顶部少的自然挂饰分布 + 柔和微扰打破规律链条感
-      const u = (i + 0.5) / ornamentCount;
-      const t = 0.05 + Math.pow(u, 0.78) * 0.87;
-      const y = -4.0 + t * 8.85 + (Math.random() - 0.5) * 0.24;
-      const tierWave = 1.0 + 0.14 * Math.sin(t * Math.PI * 8.0);
-      const r = (1.0 - t * 0.92) * 3.36 * tierWave * (0.86 + Math.random() * 0.18);
-      const angle = i * goldenAngle + (Math.random() - 0.5) * 0.65;
-
-      const treePos = new THREE.Vector3(Math.cos(angle) * r, y, Math.sin(angle) * r);
+      const treePos = initialPositions[i];
       const gR = 5.2 + Math.random() * 10.5;
       const gTheta = Math.random() * Math.PI * 2;
       const gPhi = Math.acos(2 * Math.random() - 1);
@@ -158,7 +182,8 @@ export class OrnamentsAndStar {
       this.ornamentsMesh.setColorAt(i, col);
 
       this.ornamentItems.push({
-        treePos,
+        fromTreePos: treePos.clone(),
+        toTreePos: treePos.clone(),
         galaxyPos,
         baseScale: 0.7 + Math.random() * 0.72,
         phase: Math.random() * Math.PI * 2,
@@ -170,7 +195,7 @@ export class OrnamentsAndStar {
     }
     this.group.add(this.ornamentsMesh);
 
-    // 2. 树顶精致修长立体八角圣星 + 旋转纤细光环 + 十字耀斑
+    // 树顶双形态雕塑：立体八角圣星 + 3D 立体旋转发光星钻爱心
     this.starCoreMat = new THREE.MeshStandardMaterial({
       color: this.targetStarColor.clone(),
       emissive: this.targetStarColor.clone(),
@@ -186,6 +211,9 @@ export class OrnamentsAndStar {
     const innerGeo = new THREE.OctahedronGeometry(0.32, 0);
     innerGeo.scale(1.42, 0.62, 0.62);
     this.starInner = new THREE.Mesh(innerGeo, this.starCoreMat);
+    this.starSculpture.add(this.starOuter, this.starInner);
+
+    this.heartTopper = new THREE.Mesh(createHeartTopperGeometry(), this.starCoreMat);
 
     this.starRingMat = new THREE.MeshBasicMaterial({
       color: this.targetStarColor.clone(),
@@ -215,9 +243,29 @@ export class OrnamentsAndStar {
     });
     this.starFlare = new THREE.Mesh(new THREE.PlaneGeometry(2.35, 2.35), this.starFlareMat);
 
-    this.starGroup.add(this.starOuter, this.starInner, this.starRingA, this.starRingB, this.starFlare);
+    this.starGroup.add(
+      this.starSculpture,
+      this.heartTopper,
+      this.starRingA,
+      this.starRingB,
+      this.starFlare
+    );
     this.starGroup.position.set(0, 5.4, 0);
     this.group.add(this.starGroup);
+  }
+
+  setStyle(styleId: TreeStyleId): void {
+    if (styleId === this.currentStyle) return;
+    this.currentStyle = styleId;
+
+    const m = this.morphProgress * this.morphProgress * (3 - 2 * this.morphProgress);
+    const nextPositions = generateOrnamentPositions(styleId, this.ornamentItems.length);
+    for (let i = 0; i < this.ornamentItems.length; i += 1) {
+      const item = this.ornamentItems[i];
+      item.fromTreePos.lerpVectors(item.fromTreePos, item.toTreePos, m);
+      item.toTreePos.copy(nextPositions[i]);
+    }
+    this.morphProgress = 0;
   }
 
   setTheme(themeId: ThemeId): void {
@@ -237,13 +285,28 @@ export class OrnamentsAndStar {
     treble: number,
     cameraQuaternion: THREE.Quaternion
   ): void {
+    if (this.morphProgress < 1) {
+      this.morphProgress = Math.min(1, this.morphProgress + dt / this.morphDuration);
+    }
+    const morphSmooth = this.morphProgress * this.morphProgress * (3 - 2 * this.morphProgress);
     const smoothT = scatter * scatter * (3 - 2 * scatter);
     const colorLerp = Math.min(1, dt * 3.8);
 
     let colorsDirty = false;
     for (let i = 0; i < this.ornamentItems.length; i += 1) {
       const item = this.ornamentItems[i];
-      this.tmpVec.lerpVectors(item.treePos, item.galaxyPos, smoothT);
+      this.tmpTree.lerpVectors(item.fromTreePos, item.toTreePos, morphSmooth);
+      if (morphSmooth > 0.002 && morphSmooth < 0.998) {
+        const mSwirl = Math.sin(morphSmooth * Math.PI) * (1.35 + (item.phase / (Math.PI * 2)) * 1.1);
+        const mc = Math.cos(mSwirl);
+        const ms = Math.sin(mSwirl);
+        const mx = this.tmpTree.x * mc - this.tmpTree.z * ms;
+        const mz = this.tmpTree.x * ms + this.tmpTree.z * mc;
+        this.tmpTree.x = mx;
+        this.tmpTree.z = mz;
+      }
+
+      this.tmpVec.lerpVectors(this.tmpTree, item.galaxyPos, smoothT);
       if (smoothT > 0.002 && smoothT < 0.998) {
         const swirl = Math.sin(smoothT * Math.PI) * (1.8 + (item.phase / (Math.PI * 2)) * 1.2);
         const c = Math.cos(swirl);
@@ -279,16 +342,28 @@ export class OrnamentsAndStar {
     }
     this.ornamentMat.uniforms.uBeat.value = beat;
 
+    // 树顶雕塑（八角圣星 ↔ 3D 星钻爱心平滑缩放切换）
+    const targetHeart = TREE_STYLES[this.currentStyle].topper === 'heart' ? 1 : 0;
+    this.heartBlend = THREE.MathUtils.lerp(this.heartBlend, targetHeart, Math.min(1, dt * 5.2));
+
     const starY = THREE.MathUtils.lerp(5.4, 6.45, smoothT) + Math.sin(elapsed * 1.8) * 0.07;
     this.starGroup.position.set(0, starY, 0);
+
+    const pulseScale = 1.0 + beat * 0.16 + treble * 0.1;
+    const starVis = Math.max(0.0001, (1 - this.heartBlend) * pulseScale);
+    const heartVis = Math.max(0.0001, this.heartBlend * (1.06 + beat * 0.2 + Math.sin(elapsed * 3.4) * 0.06));
+
+    this.starSculpture.visible = this.heartBlend < 0.99;
+    this.starSculpture.scale.setScalar(starVis);
     this.starOuter.rotation.y = elapsed * 0.85;
     this.starInner.rotation.y = -elapsed * 1.05;
+
+    this.heartTopper.visible = this.heartBlend > 0.01;
+    this.heartTopper.scale.setScalar(heartVis);
+    this.heartTopper.rotation.y = elapsed * 0.95;
+
     this.starRingA.rotation.z = elapsed * 0.65;
     this.starRingB.rotation.x = elapsed * 0.52;
-
-    const starScale = 1.0 + beat * 0.14 + treble * 0.1;
-    this.starOuter.scale.setScalar(starScale);
-    this.starInner.scale.setScalar(starScale);
 
     this.starFlare.quaternion.copy(cameraQuaternion);
     this.starFlareMat.uniforms.uTime.value = elapsed;
@@ -304,6 +379,7 @@ export class OrnamentsAndStar {
     this.ornamentMat.dispose();
     this.starOuter.geometry.dispose();
     this.starInner.geometry.dispose();
+    this.heartTopper.geometry.dispose();
     this.starRingA.geometry.dispose();
     this.starRingB.geometry.dispose();
     this.starFlare.geometry.dispose();

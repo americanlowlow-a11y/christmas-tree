@@ -1,5 +1,6 @@
 export const TREE_VERTEX_SHADER = /* glsl */ `
   uniform float uTime;
+  uniform float uMorph;
   uniform float uScatter;
   uniform float uBeat;
   uniform float uTreble;
@@ -10,8 +11,10 @@ export const TREE_VERTEX_SHADER = /* glsl */ `
   uniform vec3 uColorEdge;
   uniform vec3 uColorRibbon;
 
+  attribute vec3 aTargetPos;
   attribute vec3 aGalaxyPos;
-  attribute vec4 aParams; // x: size, y: phase, z: layer (0=tree,1=ribbon,2=dust,3=ring), w: colorMix
+  attribute vec4 aParams;       // x: size, y: phase, z: layer (0=tree,1=ribbon,2=dust,3=ring,4=snowCap,5=cyberEq), w: colorMix
+  attribute vec4 aTargetParams;
 
   varying vec3 vColor;
   varying float vAlpha;
@@ -25,15 +28,24 @@ export const TREE_VERTEX_SHADER = /* glsl */ `
   }
 
   void main() {
-    float baseSize = aParams.x;
-    float phase = aParams.y;
-    float layer = aParams.z;
-    float colorMix = aParams.w;
+    float m = smoothstep(0.0, 1.0, uMorph);
+    vec4 params = mix(aParams, aTargetParams, m);
+    float baseSize = params.x;
+    float phase = params.y;
+    // 离散层类型在过半时切换，避免插值期间层语义混淆
+    float layer = m < 0.5 ? aParams.z : aTargetParams.z;
+    float colorMix = params.w;
     vLayer = layer;
 
-    vec3 treePos = position;
+    // 样式间空中旋涡 Morph 过渡
+    vec3 treePos = mix(position, aTargetPos, m);
+    if (m > 0.002 && m < 0.998) {
+      float morphSwirl = sin(m * 3.1415926) * (1.35 + phase * 1.1);
+      treePos.xz = rot2(morphSwirl) * treePos.xz;
+      treePos.y += sin(m * 3.1415926) * (phase - 0.5) * 0.9;
+    }
 
-    // 柔和生机律动与流动特效
+    // 不同层级的专属动态特效
     if (layer < 0.5) {
       // 主体树冠：轻柔呼吸与音乐低频扩张
       float hNorm = clamp((treePos.y + 4.2) / 9.4, 0.0, 1.0);
@@ -42,32 +54,43 @@ export const TREE_VERTEX_SHADER = /* glsl */ `
       treePos.z += cos(uTime * 0.95 + phase * 6.2831) * 0.045 * (1.0 - hNorm * 0.5);
       treePos.xz *= 1.0 + uBeat * 0.055 * (0.4 + hNorm * 0.6);
     } else if (layer < 1.5) {
-      // 双螺旋流光丝带：持续向上旋转流动
-      float flowAngle = uTime * 0.65 + phase * 0.4;
-      treePos.xz = rot2(flowAngle * 0.35) * treePos.xz;
-      float wave = sin(uTime * 3.0 + treePos.y * 2.2 + phase * 6.2831) * (0.04 + uBeat * 0.08);
+      // 流光丝带 / 激光骨架：持续旋转流动与波浪脉冲
+      float flowAngle = uTime * 0.62 + phase * 0.35;
+      treePos.xz = rot2(flowAngle * 0.32) * treePos.xz;
+      float wave = sin(uTime * 3.0 + treePos.y * 2.1 + phase * 6.2831) * (0.035 + uBeat * 0.075);
       treePos.y += wave;
     } else if (layer < 2.5) {
-      // 游离星尘萤火：缓缓升腾盘旋
+      // 游离星尘萤火 / 数字流：缓缓升腾盘旋
       float cycle = fract(phase + uTime * 0.045);
-      float yRange = -4.2 + cycle * 9.8;
-      float radius = length(treePos.xz) * (0.85 + 0.25 * sin(uTime + phase * 10.0));
-      float ang = atan(treePos.z, treePos.x) + uTime * 0.25;
+      float yRange = -4.2 + cycle * 9.6;
+      float radius = length(treePos.xz) * (0.85 + 0.22 * sin(uTime + phase * 10.0));
+      float ang = atan(treePos.z, abs(treePos.x) < 0.0001 ? 0.0001 : treePos.x) + uTime * 0.25;
       treePos = vec3(cos(ang) * radius, yRange, sin(ang) * radius);
-    } else {
-      // 地面星轨魔法光环：优雅反向旋转
-      float ringRot = -uTime * (0.22 + 0.1 * colorMix);
+    } else if (layer < 3.5) {
+      // 地面魔法光环 / 六芒星阵 / 爱心光圈：优雅反向旋转
+      float ringRot = -uTime * (0.22 + 0.08 * colorMix);
       treePos.xz = rot2(ringRot) * treePos.xz;
-      treePos.y += sin(uTime * 1.8 + phase * 6.2831) * 0.05;
+      treePos.y += sin(uTime * 1.8 + phase * 6.2831) * 0.045;
+    } else if (layer < 4.5) {
+      // 童话雪松纯白积雪帽：轻柔微颤跟随松枝呼吸
+      float sway = sin(uTime * 1.0 + phase * 6.2831 + treePos.y * 0.6) * 0.035;
+      treePos.x += sway;
+      treePos.xz *= 1.0 + uBeat * 0.035;
+    } else {
+      // 赛博霓虹六边形全息环（layer = 5）：音乐频谱均衡器律动 + 垂直光波扫描
+      float eqWave = sin(uTime * 4.8 - phase * 12.0) * 0.5 + 0.5;
+      float pulseScale = 1.0 + (uBeat * 0.14 + eqWave * 0.045);
+      treePos.xz *= pulseScale;
+      treePos.y += (eqWave - 0.5) * (0.08 + uBeat * 0.16);
+      treePos.xz = rot2(sin(uTime * 0.6 + phase * 4.0) * 0.08) * treePos.xz;
     }
 
     // 旋涡星海平滑插值（非线性旋涡展开）
     float t = smoothstep(0.0, 1.0, uScatter);
     vec3 mixedPos = mix(treePos, aGalaxyPos, t);
-    float swirlAngle = sin(t * 3.1415926) * (1.7 + phase * 1.35) * (layer > 2.5 ? -0.6 : 1.0);
+    float swirlAngle = sin(t * 3.1415926) * (1.7 + phase * 1.35) * (layer > 2.5 && layer < 3.5 ? -0.6 : 1.0);
     mixedPos.xz = rot2(swirlAngle) * mixedPos.xz;
     if (t > 0.01) {
-      // 星海漂浮呼吸
       mixedPos.y += sin(uTime * 0.7 + phase * 12.0) * 0.28 * t;
       mixedPos.xz = rot2(uTime * 0.06 * t) * mixedPos.xz;
     }
@@ -91,22 +114,29 @@ export const TREE_VERTEX_SHADER = /* glsl */ `
     vec3 col;
     if (layer < 0.5) {
       col = mix(uColorCore, uColorEdge, colorMix);
-      col = mix(col, vec3(1.0, 0.99, 0.95), sparkle * 0.45);
+      col = mix(col, vec3(1.0, 0.99, 0.95), sparkle * 0.42);
     } else if (layer < 1.5) {
       float pulse = 0.5 + 0.5 * sin(uTime * 4.2 - treePos.y * 1.8 + phase * 6.2831);
-      col = mix(uColorRibbon, vec3(1.0, 0.98, 0.92), 0.35 + pulse * 0.45);
+      col = mix(uColorRibbon, vec3(1.0, 0.98, 0.94), 0.32 + pulse * 0.44);
     } else if (layer < 2.5) {
       col = mix(uColorCore, uColorRibbon, colorMix);
-    } else {
+    } else if (layer < 3.5) {
       col = mix(uColorEdge, uColorRibbon, colorMix);
+    } else if (layer < 4.5) {
+      // 晶莹雪白冰霜色调（带淡淡冰蓝高光，不受绿/红树冠吞色）
+      col = mix(vec3(0.84, 0.92, 1.0), vec3(1.0, 1.0, 1.0), 0.45 + twinkle * 0.55);
+    } else {
+      // 赛博霓虹扫描光带
+      float scan = pow(0.5 + 0.5 * sin(uTime * 5.2 - phase * 14.0), 3.0);
+      col = mix(uColorCore, uColorRibbon, clamp(colorMix * 0.65 + scan * 0.65, 0.0, 1.0));
+      col += vec3(0.35, 0.95, 1.0) * scan * 0.35;
     }
 
-    // 涟漪与节拍高光叠加
     col += vec3(1.0, 0.96, 0.85) * (rippleBoost * 0.95 + uBeat * 0.1);
     vColor = col;
     vSparkle = sparkle + rippleBoost;
 
-    float baseAlpha = layer < 0.5 ? 0.44 : (layer < 1.5 ? 0.72 : (layer < 2.5 ? 0.52 : 0.46));
+    float baseAlpha = layer < 0.5 ? 0.44 : (layer < 1.5 ? 0.7 : (layer < 2.5 ? 0.52 : (layer < 3.5 ? 0.46 : (layer < 4.5 ? 0.68 : 0.72))));
     vAlpha = baseAlpha * (0.62 + 0.38 * twinkle);
 
     vec4 mvPosition = modelViewMatrix * vec4(mixedPos, 1.0);

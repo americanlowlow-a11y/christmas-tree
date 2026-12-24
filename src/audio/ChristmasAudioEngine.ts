@@ -166,12 +166,21 @@ export class ChristmasAudioEngine {
       URL.revokeObjectURL(nextUrl);
       if (prevSrc && prevUsingCustom) {
         this.customAudioEl.src = prevSrc;
+        this.usingCustomAudio = true;
+        if (prevPlaying) {
+          this.isPlaying = true;
+          void this.customAudioEl.play().catch(() => {
+            this.isPlaying = false;
+          });
+        } else {
+          this.isPlaying = false;
+        }
       } else {
         this.customAudioEl.removeAttribute('src');
         this.customAudioEl.load();
+        this.usingCustomAudio = prevUsingCustom;
+        this.isPlaying = prevPlaying;
       }
-      this.usingCustomAudio = prevUsingCustom;
-      this.isPlaying = prevPlaying;
       throw err;
     }
 

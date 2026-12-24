@@ -23,7 +23,7 @@
         <div class="splash-badge">平安夜限定 · 3D</div>
         <h2 class="splash-heading">点亮专属圣诞星光</h2>
         <p class="splash-desc">
-          拖动旋转视角 · 点击夜空放烟花 · 开启手势隔空控树与看照片
+          5 款高定圣诞树一键切换 · 点击夜空放烟花 · 开启手势隔空控树与看照片
         </p>
         <button id="btn-start-experience" class="splash-cta" type="button">
           点亮圣诞树
@@ -50,8 +50,15 @@
       </div>
     </aside>
 
-    <!-- 底部极简毛玻璃悬浮控制栏 -->
-    <nav id="control-dock" class="control-dock hidden" aria-label="圣诞树控制台">
+    <!-- 底部统一垂直流式浮层（提示气泡 + 样式条 + 控制栏，任意屏宽永远零重叠） -->
+    <div class="bottom-chrome">
+      <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+      <!-- 5 款高定圣诞树样式悬浮选择条 -->
+      <section id="style-picker-tray" class="style-picker-tray hidden" aria-label="切换圣诞树样式"></section>
+
+      <!-- 底部极简毛玻璃悬浮控制栏 -->
+      <nav id="control-dock" class="control-dock hidden" aria-label="圣诞树控制台">
       <div class="dock-group">
         <button id="btn-music-toggle" class="dock-btn" type="button" title="播放或暂停音乐 (M)">
           <svg viewBox="0 0 24 24" class="dock-icon" fill="none" stroke="currentColor" stroke-width="1.8">
@@ -103,7 +110,16 @@
 
       <div class="dock-divider"></div>
 
-      <!-- 四大氛围主题快捷光点 -->
+      <!-- 款式切换入口 + 五大氛围主题快捷光点 -->
+      <div class="dock-group">
+        <button id="btn-style-picker" class="dock-btn" type="button" title="切换 5 款不同造型圣诞树 (Q / E)">
+          <svg viewBox="0 0 24 24" class="dock-icon" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M12 3 6.5 11h3.2L5 18h14l-4.7-7h3.2L12 3Z" stroke-linejoin="round" />
+            <path d="M12 18v3" stroke-linecap="round" />
+          </svg>
+          <span>样式</span>
+        </button>
+      </div>
       <div id="theme-swatches" class="theme-swatches" role="group" aria-label="切换主题氛围"></div>
 
       <div class="dock-divider"></div>
@@ -135,7 +151,8 @@
           <span>清屏</span>
         </button>
       </div>
-    </nav>
+      </nav>
+    </div>
 
     <!-- 清屏录屏模式退出悬浮圆钮 -->
     <button id="btn-exit-pure" class="exit-pure-btn hidden" type="button" title="退出清屏模式 (H)">
@@ -220,9 +237,6 @@
         </div>
       </div>
     </div>
-
-    <!-- 底部轻柔提示气泡 -->
-    <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
     <script type="module" src="/src/main.ts"></script>
   </body>

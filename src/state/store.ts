@@ -1,4 +1,5 @@
 import { isValidThemeId, type ThemeId } from '../config/themes';
+import { isValidStyleId, TREE_STYLES, type TreeStyleId } from '../config/styles';
 
 export interface CardGreeting {
   title: string;
@@ -9,11 +10,14 @@ export interface CardGreeting {
 export interface PersistedConfig {
   version: 1;
   themeId: ThemeId;
+  styleId?: TreeStyleId;
   card: CardGreeting;
 }
 
 export interface AppState {
   started: boolean;
+  styleId: TreeStyleId;
+  stylePickerOpen: boolean;
   themeId: ThemeId;
   scatterTarget: number; // 0 = tree, 1 = galaxy
   pureMode: boolean;
@@ -72,9 +76,14 @@ function base64UrlToBytes(input: string): Uint8Array {
   return out;
 }
 
-export function encodeShareHash(themeId: ThemeId, card: CardGreeting): string {
+export function encodeShareHash(
+  themeId: ThemeId,
+  card: CardGreeting,
+  styleId: TreeStyleId = 'lumina'
+): string {
   const payload = {
     t: themeId,
+    st: styleId,
     h: sanitizeText(card.title, DEFAULT_CARD.title, 48),
     m: sanitizeText(card.message, DEFAULT_CARD.message, 200, true),
     s: sanitizeText(card.signature, DEFAULT_CARD.signature, 40)
@@ -83,7 +92,9 @@ export function encodeShareHash(themeId: ThemeId, card: CardGreeting): string {
   return `${HASH_PREFIX}${bytesToBase64Url(bytes)}`;
 }
 
-export function decodeShareHash(hash: string): Partial<{ themeId: ThemeId; card: CardGreeting }> | null {
+export function decodeShareHash(
+  hash: string
+): Partial<{ themeId: ThemeId; styleId: TreeStyleId; card: CardGreeting }> | null {
   if (!hash || !hash.startsWith(HASH_PREFIX)) return null;
   const encoded = hash.slice(HASH_PREFIX.length).trim();
   if (!encoded || encoded.length > 2048) return null;
@@ -91,9 +102,12 @@ export function decodeShareHash(hash: string): Partial<{ themeId: ThemeId; card:
     const jsonText = new TextDecoder().decode(base64UrlToBytes(encoded));
     const parsed = JSON.parse(jsonText) as Record<string, unknown>;
     if (!parsed || typeof parsed !== 'object') return null;
-    const result: Partial<{ themeId: ThemeId; card: CardGreeting }> = {};
+    const result: Partial<{ themeId: ThemeId; styleId: TreeStyleId; card: CardGreeting }> = {};
     if (isValidThemeId(parsed.t)) {
       result.themeId = parsed.t;
+    }
+    if (isValidStyleId(parsed.st)) {
+      result.styleId = parsed.st;
     }
     result.card = {
       title: sanitizeText(parsed.h, DEFAULT_CARD.title, 48),
@@ -106,7 +120,19 @@ export function decodeShareHash(hash: string): Partial<{ themeId: ThemeId; card:
   }
 }
 
-export function loadPersistedConfig(): { themeId: ThemeId; card: CardGreeting } {
+export function decodeStyleFromQuery(search: string): TreeStyleId | null {
+  if (!search) return null;
+  try {
+    const params = new URLSearchParams(search);
+    const candidate = params.get('style') ?? params.get('tree');
+    return isValidStyleId(candidate) ? candidate : null;
+  } catch {
+    return null;
+  }
+}
+
+export function loadPersistedConfig(): { styleId: TreeStyleId; themeId: ThemeId; card: CardGreeting } {
+  let styleId: TreeStyleId = 'lumina';
   let themeId: ThemeId = 'champagne';
   let card: CardGreeting = { ...DEFAULT_CARD };
 
@@ -115,6 +141,7 @@ export function loadPersistedConfig(): { themeId: ThemeId; card: CardGreeting } 
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<PersistedConfig>;
       if (parsed && parsed.version === 1) {
+        if (isValidStyleId(parsed.styleId)) styleId = parsed.styleId;
         if (isValidThemeId(parsed.themeId)) themeId = parsed.themeId;
         if (parsed.card && typeof parsed.card === 'object') {
           card = {
@@ -129,9 +156,22 @@ export function loadPersistedConfig(): { themeId: ThemeId; card: CardGreeting } 
     // 隐私模式或受限环境静默回退默认值
   }
 
+  // Query 直达样式参数（如 ?style=heart）自动匹配该款推荐配色
+  try {
+    const queryStyle = decodeStyleFromQuery(window.location.search);
+    if (queryStyle) {
+      styleId = queryStyle;
+      themeId = TREE_STYLES[queryStyle].defaultTheme;
+    }
+  } catch {
+    // 忽略异常 Query
+  }
+
+  // Hash 分享链接优先级最高（可携带自定义样式 + 自定义配色 + 祝福语）
   try {
     const fromHash = decodeShareHash(window.location.hash);
     if (fromHash) {
+      if (fromHash.styleId) styleId = fromHash.styleId;
       if (fromHash.themeId) themeId = fromHash.themeId;
       if (fromHash.card) card = fromHash.card;
     }
@@ -139,12 +179,13 @@ export function loadPersistedConfig(): { themeId: ThemeId; card: CardGreeting } 
     // 忽略畸形 Hash
   }
 
-  return { themeId, card };
+  return { styleId, themeId, card };
 }
 
-export function savePersistedConfig(themeId: ThemeId, card: CardGreeting): void {
+export function savePersistedConfig(styleId: TreeStyleId, themeId: ThemeId, card: CardGreeting): void {
   const payload: PersistedConfig = {
     version: 1,
+    styleId,
     themeId,
     card: {
       title: sanitizeText(card.title, DEFAULT_CARD.title, 48),
@@ -169,6 +210,8 @@ export class AppStore {
     const initial = loadPersistedConfig();
     this.state = {
       started: false,
+      styleId: initial.styleId,
+      stylePickerOpen: false,
       themeId: initial.themeId,
       scatterTarget: 0,
       pureMode: false,
@@ -198,11 +241,29 @@ export class AppStore {
   set<K extends keyof AppState>(key: K, value: AppState[K]): void {
     if (this.state[key] === value) return;
     this.state = { ...this.state, [key]: value };
-    if (key === 'themeId' || key === 'card') {
-      savePersistedConfig(this.state.themeId, this.state.card);
+    if (key === 'themeId' || key === 'card' || key === 'styleId') {
+      savePersistedConfig(this.state.styleId, this.state.themeId, this.state.card);
     }
     for (const listener of this.listeners) {
       listener(this.state, key);
+    }
+  }
+
+  selectStyle(styleId: TreeStyleId, applyRecommendedTheme = true): void {
+    const prevStyle = this.state.styleId;
+    const nextTheme = applyRecommendedTheme ? TREE_STYLES[styleId].defaultTheme : this.state.themeId;
+    if (prevStyle === styleId && this.state.themeId === nextTheme) return;
+
+    this.state = {
+      ...this.state,
+      styleId,
+      themeId: nextTheme
+    };
+    savePersistedConfig(this.state.styleId, this.state.themeId, this.state.card);
+
+    for (const listener of this.listeners) {
+      if (prevStyle !== styleId) listener(this.state, 'styleId');
+      listener(this.state, 'themeId');
     }
   }
 

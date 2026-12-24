@@ -1,7 +1,35 @@
 import { THEME_ORDER, THEMES, type ThemeId } from '../config/themes';
+import { STYLE_ORDER, TREE_STYLES, type TreeStyleId } from '../config/styles';
 import { CHRISTMAS_TRACKS } from '../audio/melodies';
 import { encodeShareHash, type AppStore } from '../state/store';
 import type { PhotoRing } from '../scene/PhotoRing';
+
+interface SvgNodeSpec {
+  tag: 'path' | 'circle' | 'polygon';
+  attrs: Record<string, string>;
+}
+
+const STYLE_SVG_NODES: Record<TreeStyleId, SvgNodeSpec[]> = {
+  lumina: [
+    { tag: 'path', attrs: { d: 'M12 3 6.5 11h3.2L5 18h14l-4.7-7h3.2L12 3Z', 'stroke-linejoin': 'round' } },
+    { tag: 'path', attrs: { d: 'M12 18v3', 'stroke-linecap': 'round' } }
+  ],
+  spiral: [
+    { tag: 'path', attrs: { d: 'M12 3c4 2 4 5 0 6.5s-5 4 0 5.5 6 4 0 6', 'stroke-linecap': 'round' } },
+    { tag: 'circle', attrs: { cx: '12', cy: '3', r: '1.3' } }
+  ],
+  cyber: [
+    { tag: 'polygon', attrs: { points: '12 2.5 19.5 6.8 19.5 15.2 12 19.5 4.5 15.2 4.5 6.8', 'stroke-linejoin': 'round' } },
+    { tag: 'path', attrs: { d: 'M12 2.5v17M4.5 6.8l15 8.4M19.5 6.8l-15 8.4', opacity: '0.65' } }
+  ],
+  snow: [
+    { tag: 'path', attrs: { d: 'M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9', 'stroke-linecap': 'round' } },
+    { tag: 'circle', attrs: { cx: '12', cy: '12', r: '2.2' } }
+  ],
+  heart: [
+    { tag: 'path', attrs: { d: 'M12 20.5s-7.5-4.8-7.5-10.2A4.3 4.3 0 0 1 12 7.2a4.3 4.3 0 0 1 7.5 3.1c0 5.4-7.5 10.2-7.5 10.2Z', 'stroke-linejoin': 'round' } }
+  ]
+};
 
 export interface OverlayHandlers {
   onStartExperience: () => void;
@@ -11,6 +39,7 @@ export interface OverlayHandlers {
   onToggleScatter: () => void;
   onLaunchFireworks: () => void;
   onToggleGesture: () => void;
+  onSelectStyle: (styleId: TreeStyleId) => void;
   onUploadPhotos: (files: FileList) => Promise<void>;
   onResetPhotos: () => void;
   onRemovePhoto: (index: number) => void;
@@ -36,6 +65,8 @@ export class OverlayUI {
 
   private readonly gestureHud = document.getElementById('gesture-hud')!;
   private readonly gestureBadge = document.getElementById('gesture-status-badge')!;
+  private readonly btnStylePicker = document.getElementById('btn-style-picker')!;
+  private readonly stylePickerTray = document.getElementById('style-picker-tray')!;
   private readonly swatchesRoot = document.getElementById('theme-swatches')!;
 
   private readonly photoMgrModal = document.getElementById('photo-manager-modal')!;
@@ -68,6 +99,7 @@ export class OverlayUI {
     private readonly photoRing: PhotoRing,
     private readonly handlers: OverlayHandlers
   ) {
+    this.buildStylePicker();
     this.buildThemeSwatches();
     this.bindEvents();
     this.syncAll();
@@ -75,6 +107,41 @@ export class OverlayUI {
     this.store.subscribe(() => {
       this.syncAll();
     });
+  }
+
+  private buildStylePicker(): void {
+    this.stylePickerTray.textContent = '';
+    for (const id of STYLE_ORDER) {
+      const spec = TREE_STYLES[id];
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'style-chip';
+      btn.dataset.styleId = id;
+      btn.title = spec.tagline;
+
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('fill', 'none');
+      svg.setAttribute('stroke', 'currentColor');
+      svg.setAttribute('stroke-width', '1.8');
+      for (const specNode of STYLE_SVG_NODES[id]) {
+        const el = document.createElementNS('http://www.w3.org/2000/svg', specNode.tag);
+        for (const [k, v] of Object.entries(specNode.attrs)) {
+          el.setAttribute(k, v);
+        }
+        svg.appendChild(el);
+      }
+      btn.appendChild(svg);
+
+      const label = document.createElement('span');
+      label.textContent = spec.name;
+      btn.appendChild(label);
+
+      btn.addEventListener('click', () => {
+        this.handlers.onSelectStyle(id);
+      });
+      this.stylePickerTray.appendChild(btn);
+    }
   }
 
   private buildThemeSwatches(): void {
@@ -117,6 +184,10 @@ export class OverlayUI {
     this.btnGesture.addEventListener('click', () => {
       this.hudCollapsed = false;
       this.handlers.onToggleGesture();
+    });
+
+    this.btnStylePicker.addEventListener('click', () => {
+      this.store.set('stylePickerOpen', !this.store.getState().stylePickerOpen);
     });
 
     document.getElementById('btn-hide-hud')!.addEventListener('click', () => {
@@ -235,6 +306,7 @@ export class OverlayUI {
   }
 
   closeAllModals(): void {
+    this.store.set('stylePickerOpen', false);
     this.store.set('photoModalOpen', false);
     this.store.set('cardModalOpen', false);
     this.store.set('envelopeOpen', false);
@@ -242,18 +314,18 @@ export class OverlayUI {
   }
 
   private async copyShareLink(): Promise<void> {
-    const { themeId, card } = this.store.getState();
-    const hash = encodeShareHash(themeId, card);
-    const baseUrl = window.location.href.split('#')[0];
-    const shareUrl = `${baseUrl}${hash}`;
+    const { styleId, themeId, card } = this.store.getState();
+    const hash = encodeShareHash(themeId, card, styleId);
+    const baseUrl = window.location.href.split('#')[0].split('?')[0];
+    const shareUrl = `${baseUrl}?style=${styleId}${hash}`;
     try {
-      window.history.replaceState(null, '', hash);
+      window.history.replaceState(null, '', `?style=${styleId}${hash}`);
     } catch {
       // file:// 下忽略 history 限制
     }
     try {
       await navigator.clipboard.writeText(shareUrl);
-      this.showToast('专属祝福链接已复制，发给朋友即可带出你的祝福');
+      this.showToast('专属祝福链接已复制，发给朋友即可带出当前款式与祝福');
     } catch {
       this.showToast('祝福已写入当前地址栏，直接复制网址即可分享');
     }
@@ -323,12 +395,21 @@ export class OverlayUI {
       window.setTimeout(() => this.splashEl.classList.add('hidden'), 650);
     }
 
-    // 底部栏、曲目胶囊、手势小窗与纯净模式联动
+    // 底部栏、样式选择条、曲目胶囊、手势小窗与纯净模式联动
     const showChrome = s.started && !s.pureMode;
+    const showStyleTray = showChrome && s.stylePickerOpen;
     this.dockEl.classList.toggle('hidden', !showChrome);
+    this.stylePickerTray.classList.toggle('hidden', !showStyleTray);
+    document.body.classList.toggle('style-tray-open', showStyleTray);
+    this.btnStylePicker.classList.toggle('active', s.stylePickerOpen);
     this.trackPill.classList.toggle('hidden', !showChrome);
     this.exitPureBtn.classList.toggle('hidden', !(s.started && s.pureMode));
     this.gestureHud.classList.toggle('hidden', !(showChrome && s.gestureEnabled && !this.hudCollapsed));
+
+    const styleChips = this.stylePickerTray.querySelectorAll<HTMLButtonElement>('.style-chip');
+    styleChips.forEach((chip) => {
+      chip.classList.toggle('active', chip.dataset.styleId === s.styleId);
+    });
 
     this.btnMusicToggle.classList.toggle('active', s.audioPlaying);
     this.labelMusic.textContent = s.audioPlaying ? '暂停' : '播放';
@@ -347,6 +428,9 @@ export class OverlayUI {
     this.photoMgrModal.classList.toggle('hidden', !s.photoModalOpen);
     this.envelopeModal.classList.toggle('hidden', !s.envelopeOpen);
     this.cardEditorModal.classList.toggle('hidden', !s.cardModalOpen);
+    const hasModal =
+      s.photoModalOpen || s.envelopeOpen || s.cardModalOpen || s.activePhotoIndex !== null;
+    document.body.classList.toggle('has-modal', hasModal);
 
     // 照片高清回忆灯箱状态同步（避免同图重复赋 DataURL）
     const memories = this.photoRing.getMemories();

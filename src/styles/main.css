@@ -317,17 +317,79 @@ body {
   border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
 
-/* 底部悬浮毛玻璃胶囊控制栏 */
-.control-dock {
+/* 底部统一垂直流式浮层：彻底避免任意屏宽下提示气泡、样式条与控制栏重叠 */
+.bottom-chrome {
   position: fixed;
-  bottom: max(18px, env(safe-area-inset-bottom));
+  bottom: max(16px, env(safe-area-inset-bottom));
   left: 50%;
   transform: translateX(-50%);
-  z-index: 30;
+  z-index: 32;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 16px);
+  pointer-events: none;
+}
+
+/* 5 款高定圣诞树样式悬浮选择条 */
+.style-picker-tray {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 8px 10px;
+  border-radius: 20px;
+  background: rgba(10, 14, 28, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.56), 0 0 28px var(--accent-soft);
+  backdrop-filter: blur(18px);
+  animation: toastIn 0.2s ease;
+}
+
+.style-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-main);
+  font-size: 0.8rem;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform 0.18s ease, background 0.2s ease, border-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.style-chip:hover {
+  background: rgba(255, 255, 255, 0.11);
+  transform: translateY(-1px);
+}
+
+.style-chip.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  box-shadow: 0 0 16px var(--accent-soft);
+}
+
+.style-chip svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
+/* 底部悬浮毛玻璃胶囊控制栏 */
+.control-dock {
+  pointer-events: auto;
   display: flex;
   align-items: center;
   gap: 8px;
-  max-width: calc(100vw - 20px);
+  max-width: 100%;
   padding: 8px 12px;
   border-radius: 999px;
   background: var(--glass-bg);
@@ -744,17 +806,26 @@ body {
   margin-top: 16px;
 }
 
-/* 提示气泡：置于底部控制栏上方居中，彻底避开顶部祝福语 */
+/* 提示气泡：随底部流式容器自动排布于控制栏/样式条正上方 */
 .toast-container {
-  position: fixed;
-  bottom: calc(max(18px, env(safe-area-inset-bottom)) + 68px);
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 80;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 6px;
+  pointer-events: none;
+}
+
+.toast-container:empty {
+  display: none;
+}
+
+body.has-modal .bottom-chrome {
+  z-index: 65;
+}
+
+body.has-modal .control-dock,
+body.has-modal .style-picker-tray {
+  opacity: 0;
   pointer-events: none;
 }
 
@@ -803,11 +874,17 @@ body {
     display: none;
   }
 
+  .bottom-chrome {
+    width: calc(100vw - 16px);
+    bottom: max(12px, env(safe-area-inset-bottom));
+    gap: 6px;
+  }
+
   .control-dock {
-    width: calc(100vw - 18px);
-    padding: 8px 10px;
-    border-radius: 20px;
-    gap: 6px 4px;
+    width: 100%;
+    padding: 7px 8px;
+    border-radius: 18px;
+    gap: 5px 4px;
     flex-wrap: wrap;
     justify-content: center;
     overflow: visible;
@@ -818,27 +895,42 @@ body {
   }
 
   .dock-btn {
-    padding: 6px 9px;
-    font-size: 0.73rem;
+    padding: 6px 8px;
+    font-size: 0.72rem;
   }
 
   .dock-btn-sub span {
     display: none;
   }
 
-  .toast-container {
-    bottom: calc(max(18px, env(safe-area-inset-bottom)) + 106px);
+  .theme-dot {
+    width: 20px;
+    height: 20px;
+  }
+
+  .style-picker-tray {
+    width: 100%;
+    flex-wrap: wrap;
+    padding: 6px 8px;
+    gap: 5px;
+    border-radius: 16px;
+  }
+
+  .style-chip {
+    padding: 5px 9px;
+    font-size: 0.72rem;
   }
 
   .gesture-hud {
     left: 10px;
-    bottom: 122px;
-    width: 168px;
+    top: 122px;
+    bottom: auto;
+    width: 156px;
   }
 
   .gesture-canvas-wrap {
-    width: 166px;
-    height: 124px;
+    width: 154px;
+    height: 116px;
   }
 
   .gesture-legend {

@@ -1,6 +1,7 @@
 import type { ChristmasScene } from '../scene/ChristmasScene';
 import type { AppStore } from '../state/store';
 import { THEME_ORDER } from '../config/themes';
+import { STYLE_ORDER, type TreeStyleId } from '../config/styles';
 
 export interface InputActions {
   onPhotoClick: (index: number) => void;
@@ -10,6 +11,7 @@ export interface InputActions {
   onLaunchSalvo: () => void;
   onToggleAudio: () => void;
   onTogglePureMode: () => void;
+  onSelectStyle: (styleId: TreeStyleId) => void;
   onCloseOverlays: () => void;
 }
 
@@ -57,6 +59,11 @@ export class InputController {
     const moveDist = Math.hypot(e.clientX - this.downX, e.clientY - this.downY);
     // 严格区分拖拽旋转与点击交互，彻底杜绝拖拽松手误触
     if (moveDist > this.clickThresholdPx) return;
+
+    // 点击舞台空白处顺便收起样式选择条
+    if (state.stylePickerOpen) {
+      this.store.set('stylePickerOpen', false);
+    }
 
     const rect = this.domElement.getBoundingClientRect();
     const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
@@ -120,7 +127,12 @@ export class InputController {
       this.actions.onToggleAudio();
     } else if (e.key === 'h' || e.key === 'H') {
       this.actions.onTogglePureMode();
-    } else if (e.key >= '1' && e.key <= '4') {
+    } else if (e.key === 'q' || e.key === 'Q' || e.key === 'e' || e.key === 'E') {
+      const curIdx = STYLE_ORDER.indexOf(state.styleId);
+      const step = e.key === 'q' || e.key === 'Q' ? -1 : 1;
+      const nextStyle = STYLE_ORDER[(curIdx + step + STYLE_ORDER.length) % STYLE_ORDER.length];
+      this.actions.onSelectStyle(nextStyle);
+    } else if (e.key >= '1' && e.key <= '5') {
       const idx = Number(e.key) - 1;
       if (THEME_ORDER[idx]) {
         this.store.set('themeId', THEME_ORDER[idx]);

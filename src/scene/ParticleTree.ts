@@ -1,23 +1,110 @@
 import * as THREE from 'three';
 import { THEMES, type ThemeId } from '../config/themes';
+import type { TreeStyleId } from '../config/styles';
 import { TREE_FRAGMENT_SHADER, TREE_VERTEX_SHADER } from './shaders/treeShaders';
+import { fillStyleParticles } from './treeGenerators';
+
+/**
+ * 在连点切款中途，将当前 GPU 着色器所处视觉中间态（含旋涡旋转与离散 layer 阶跃）无损烤回起点缓冲
+ */
+export function bakeMorphSnapshot(
+  fromPositions: Float32Array,
+  toPositions: Float32Array,
+  fromParams: Float32Array,
+  toParams: Float32Array,
+  morphProgress: number
+): void {
+  const m = morphProgress * morphProgress * (3 - 2 * morphProgress);
+  if (m >= 0.999) {
+    fromPositions.set(toPositions);
+    fromParams.set(toParams);
+    return;
+  }
+  if (m <= 0.001) return;
+
+  const swirlWave = Math.sin(m * Math.PI);
+  const count = Math.floor(fromPositions.length / 3);
+
+  for (let i = 0; i < count; i += 1) {
+    const i3 = i * 3;
+    const i4 = i * 4;
+
+    const size = fromParams[i4] + (toParams[i4] - fromParams[i4]) * m;
+    const phase = fromParams[i4 + 1] + (toParams[i4 + 1] - fromParams[i4 + 1]) * m;
+    // 离散层枚举严格阶跃，绝不做线性混合防止错入其他 layer 分支
+    const layer = m < 0.5 ? fromParams[i4 + 2] : toParams[i4 + 2];
+    const colorMix = fromParams[i4 + 3] + (toParams[i4 + 3] - fromParams[i4 + 3]) * m;
+
+    fromParams[i4] = size;
+    fromParams[i4 + 1] = phase;
+    fromParams[i4 + 2] = layer;
+    fromParams[i4 + 3] = colorMix;
+
+    const lx = fromPositions[i3] + (toPositions[i3] - fromPositions[i3]) * m;
+    const ly = fromPositions[i3 + 1] + (toPositions[i3 + 1] - fromPositions[i3 + 1]) * m;
+    const lz = fromPositions[i3 + 2] + (toPositions[i3 + 2] - fromPositions[i3 + 2]) * m;
+
+    const swirl = swirlWave * (1.35 + phase * 1.1);
+    const c = Math.cos(swirl);
+    const s = Math.sin(swirl);
+    // 与 GLSL 列主序 mat2(c, -s, s, c) 严格保持同向，实现连点切款像素级零跳变
+    fromPositions[i3] = lx * c + lz * s;
+    fromPositions[i3 + 1] = ly + swirlWave * (phase - 0.5) * 0.9;
+    fromPositions[i3 + 2] = -lx * s + lz * c;
+  }
+}
 
 export class ParticleTree {
   readonly points: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private readonly geometry: THREE.BufferGeometry;
   private readonly material: THREE.ShaderMaterial;
 
+  // 固定预分配双缓冲数组，切款全程零 GC
+  private readonly fromPositions: Float32Array;
+  private readonly toPositions: Float32Array;
+  private readonly fromParams: Float32Array;
+  private readonly toParams: Float32Array;
+  private readonly particleCount: number;
+
+  private currentStyle: TreeStyleId;
+  private morphProgress = 1;
+  private readonly morphDuration = 1.05;
+
   private targetCore = new THREE.Color();
   private targetEdge = new THREE.Color();
   private targetRibbon = new THREE.Color();
 
-  constructor(particleCount: number, initialTheme: ThemeId, pixelRatio: number) {
+  constructor(
+    particleCount: number,
+    initialStyle: TreeStyleId,
+    initialTheme: ThemeId,
+    pixelRatio: number
+  ) {
+    this.particleCount = particleCount;
+    this.currentStyle = initialStyle;
+
     const palette = THEMES[initialTheme];
     this.targetCore.set(palette.treeCore);
     this.targetEdge.set(palette.treeEdge);
     this.targetRibbon.set(palette.ribbon);
 
-    this.geometry = this.buildGeometry(particleCount);
+    this.fromPositions = new Float32Array(particleCount * 3);
+    this.toPositions = new Float32Array(particleCount * 3);
+    this.fromParams = new Float32Array(particleCount * 4);
+    this.toParams = new Float32Array(particleCount * 4);
+    const galaxyPositions = this.buildGalaxyPositions(particleCount);
+
+    fillStyleParticles(initialStyle, particleCount, this.fromPositions, this.fromParams);
+    this.toPositions.set(this.fromPositions);
+    this.toParams.set(this.fromParams);
+
+    this.geometry = new THREE.BufferGeometry();
+    this.geometry.setAttribute('position', new THREE.BufferAttribute(this.fromPositions, 3));
+    this.geometry.setAttribute('aTargetPos', new THREE.BufferAttribute(this.toPositions, 3));
+    this.geometry.setAttribute('aGalaxyPos', new THREE.BufferAttribute(galaxyPositions, 3));
+    this.geometry.setAttribute('aParams', new THREE.BufferAttribute(this.fromParams, 4));
+    this.geometry.setAttribute('aTargetParams', new THREE.BufferAttribute(this.toParams, 4));
+
     this.material = new THREE.ShaderMaterial({
       vertexShader: TREE_VERTEX_SHADER,
       fragmentShader: TREE_FRAGMENT_SHADER,
@@ -26,6 +113,7 @@ export class ParticleTree {
       blending: THREE.AdditiveBlending,
       uniforms: {
         uTime: { value: 0 },
+        uMorph: { value: 1 },
         uScatter: { value: 0 },
         uBeat: { value: 0 },
         uTreble: { value: 0 },
@@ -42,145 +130,53 @@ export class ParticleTree {
     this.points.frustumCulled = false;
   }
 
-  private buildGeometry(total: number): THREE.BufferGeometry {
-    const positions = new Float32Array(total * 3);
-    const galaxyPositions = new Float32Array(total * 3);
-    const params = new Float32Array(total * 4);
-
-    const canopyCount = Math.floor(total * 0.7);
-    const ribbonCount = Math.floor(total * 0.16);
-    const dustCount = Math.floor(total * 0.08);
-    const ringCount = total - canopyCount - ribbonCount - dustCount;
-
-    const goldenAngle = Math.PI * (3 - Math.sqrt(5));
-    let idx = 0;
-
-    const writeGalaxy = (i3: number, seed: number) => {
-      // 双臂倾斜螺旋星云 + 立体深空星团
-      if (seed < 0.72) {
-        const arm = (i3 % 2) * Math.PI;
+  private buildGalaxyPositions(total: number): Float32Array {
+    const galaxy = new Float32Array(total * 3);
+    const tilt = 0.28;
+    for (let i = 0; i < total; i += 1) {
+      const i3 = i * 3;
+      if (Math.random() < 0.72) {
+        const arm = (i % 2) * Math.PI;
         const r = 2.8 + Math.pow(Math.random(), 0.72) * 13.5;
         const theta = arm + r * 0.42 + (Math.random() - 0.5) * 0.85;
         const spreadY = (Math.random() - 0.5) * (1.8 + r * 0.16);
         const gx = Math.cos(theta) * r;
         const gz = Math.sin(theta) * r;
-        // 轻微倾角让星河更有立体大片感
-        const tilt = 0.28;
-        galaxyPositions[i3] = gx;
-        galaxyPositions[i3 + 1] = spreadY * Math.cos(tilt) - gz * Math.sin(tilt) + 0.6;
-        galaxyPositions[i3 + 2] = spreadY * Math.sin(tilt) + gz * Math.cos(tilt);
+        galaxy[i3] = gx;
+        galaxy[i3 + 1] = spreadY * Math.cos(tilt) - gz * Math.sin(tilt) + 0.6;
+        galaxy[i3 + 2] = spreadY * Math.sin(tilt) + gz * Math.cos(tilt);
       } else {
-        const u = Math.random();
-        const v = Math.random();
-        const theta = u * Math.PI * 2;
-        const phi = Math.acos(2 * v - 1);
+        const theta = Math.random() * Math.PI * 2;
+        const phi = Math.acos(2 * Math.random() - 1);
         const r = 4.5 + Math.pow(Math.random(), 0.6) * 12.5;
-        galaxyPositions[i3] = r * Math.sin(phi) * Math.cos(theta);
-        galaxyPositions[i3 + 1] = r * Math.cos(phi) * 0.72 + 0.8;
-        galaxyPositions[i3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+        galaxy[i3] = r * Math.sin(phi) * Math.cos(theta);
+        galaxy[i3 + 1] = r * Math.cos(phi) * 0.72 + 0.8;
+        galaxy[i3 + 2] = r * Math.sin(phi) * Math.sin(theta);
       }
-    };
-
-    // 层级 0：主树冠（8 层蓬松松枝垂坠造型 + 暖光核心）
-    for (let i = 0; i < canopyCount; i += 1) {
-      const i3 = idx * 3;
-      const i4 = idx * 4;
-      const t = Math.pow(Math.random(), 0.86); // 底部粒子更丰满
-      const y = -4.1 + t * 9.15;
-      const tierWave = Math.sin(t * Math.PI * 8.0);
-      const tierProfile = 1.0 + 0.16 * tierWave * (1.0 - t * 0.35);
-      const maxRadius = (1.0 - t * 0.94) * 3.55 * tierProfile;
-      // 偏向外缘，同时保留柔和树心亮度
-      const radialFactor = Math.pow(Math.random(), 0.46);
-      const radius = maxRadius * radialFactor;
-      const angle = i * goldenAngle + (Math.random() - 0.5) * 0.38;
-      // 松枝外缘略微垂坠弧度
-      const droop = -0.22 * radialFactor * (1.0 - t * 0.6);
-
-      positions[i3] = Math.cos(angle) * radius;
-      positions[i3 + 1] = y + droop;
-      positions[i3 + 2] = Math.sin(angle) * radius;
-
-      writeGalaxy(i3, Math.random());
-
-      params[i4] = 0.9 + Math.pow(Math.random(), 1.8) * 2.55; // size
-      params[i4 + 1] = Math.random(); // phase
-      params[i4 + 2] = 0; // layer canopy
-      params[i4 + 3] = Math.min(1, radialFactor * 0.85 + Math.random() * 0.2); // colorMix
-      idx += 1;
     }
+    return galaxy;
+  }
 
-    // 层级 1：双螺旋上升流光丝带
-    for (let i = 0; i < ribbonCount; i += 1) {
-      const i3 = idx * 3;
-      const i4 = idx * 4;
-      const strand = i % 2;
-      const u = i / ribbonCount;
-      const y = -4.0 + u * 9.05;
-      const turns = 5.4;
-      const baseR = (1.0 - u * 0.93) * 3.68 + 0.16;
-      const angle = u * Math.PI * 2 * turns + strand * Math.PI;
-      const thickness = (Math.random() - 0.5) * 0.24;
-      const vSpread = (Math.random() - 0.5) * 0.18;
+  setStyle(styleId: TreeStyleId): void {
+    if (styleId === this.currentStyle) return;
+    this.currentStyle = styleId;
 
-      positions[i3] = Math.cos(angle) * (baseR + thickness);
-      positions[i3 + 1] = y + vSpread;
-      positions[i3 + 2] = Math.sin(angle) * (baseR + thickness);
+    bakeMorphSnapshot(
+      this.fromPositions,
+      this.toPositions,
+      this.fromParams,
+      this.toParams,
+      this.morphProgress
+    );
 
-      writeGalaxy(i3, Math.random() * 0.65);
+    fillStyleParticles(styleId, this.particleCount, this.toPositions, this.toParams);
+    (this.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    (this.geometry.attributes.aTargetPos as THREE.BufferAttribute).needsUpdate = true;
+    (this.geometry.attributes.aParams as THREE.BufferAttribute).needsUpdate = true;
+    (this.geometry.attributes.aTargetParams as THREE.BufferAttribute).needsUpdate = true;
 
-      params[i4] = 1.45 + Math.random() * 2.2;
-      params[i4 + 1] = u;
-      params[i4 + 2] = 1; // ribbon
-      params[i4 + 3] = Math.random();
-      idx += 1;
-    }
-
-    // 层级 2：暖光树心与游离星尘萤火
-    for (let i = 0; i < dustCount; i += 1) {
-      const i3 = idx * 3;
-      const i4 = idx * 4;
-      const ang = Math.random() * Math.PI * 2;
-      const r = 0.6 + Math.random() * 4.4;
-      positions[i3] = Math.cos(ang) * r;
-      positions[i3 + 1] = -4.2 + Math.random() * 9.8;
-      positions[i3 + 2] = Math.sin(ang) * r;
-
-      writeGalaxy(i3, 0.85);
-
-      params[i4] = 1.1 + Math.random() * 2.1;
-      params[i4 + 1] = Math.random();
-      params[i4 + 2] = 2; // dust
-      params[i4 + 3] = Math.random();
-      idx += 1;
-    }
-
-    // 层级 3：树底星轨魔法光环
-    for (let i = 0; i < ringCount; i += 1) {
-      const i3 = idx * 3;
-      const i4 = idx * 4;
-      const ringBand = i % 3;
-      const ringRadius = ringBand === 0 ? 3.9 : ringBand === 1 ? 5.1 : 6.4;
-      const r = ringRadius + (Math.random() - 0.5) * 0.32;
-      const ang = Math.random() * Math.PI * 2;
-      positions[i3] = Math.cos(ang) * r;
-      positions[i3 + 1] = -4.35 + (Math.random() - 0.5) * 0.14;
-      positions[i3 + 2] = Math.sin(ang) * r;
-
-      writeGalaxy(i3, 0.3);
-
-      params[i4] = 1.0 + Math.random() * 1.65;
-      params[i4 + 1] = Math.random();
-      params[i4 + 2] = 3; // ground ring
-      params[i4 + 3] = ringBand / 2;
-      idx += 1;
-    }
-
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geometry.setAttribute('aGalaxyPos', new THREE.BufferAttribute(galaxyPositions, 3));
-    geometry.setAttribute('aParams', new THREE.BufferAttribute(params, 4));
-    return geometry;
+    this.morphProgress = 0;
+    this.material.uniforms.uMorph.value = 0;
   }
 
   setTheme(themeId: ThemeId): void {
@@ -205,6 +201,11 @@ export class ParticleTree {
     u.uScatter.value = scatter;
     u.uBeat.value = beat;
     u.uTreble.value = treble;
+
+    if (this.morphProgress < 1) {
+      this.morphProgress = Math.min(1, this.morphProgress + dt / this.morphDuration);
+      u.uMorph.value = this.morphProgress;
+    }
 
     if (u.uRippleTime.value < 2.4) {
       u.uRippleTime.value += dt;

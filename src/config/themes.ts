@@ -1,4 +1,4 @@
-export type ThemeId = 'champagne' | 'aurora' | 'rosequartz' | 'classic';
+export type ThemeId = 'champagne' | 'aurora' | 'rosequartz' | 'classic' | 'cyber';
 
 export interface ThemePalette {
   id: ThemeId;
@@ -21,7 +21,7 @@ export interface ThemePalette {
   uiGlow: string;
 }
 
-export const THEME_ORDER: ThemeId[] = ['champagne', 'aurora', 'rosequartz', 'classic'];
+export const THEME_ORDER: ThemeId[] = ['champagne', 'aurora', 'rosequartz', 'classic', 'cyber'];
 
 export const THEMES: Record<ThemeId, ThemePalette> = {
   champagne: {
@@ -103,6 +103,26 @@ export const THEMES: Record<ThemeId, ThemePalette> = {
     uiAccent: '#ffd46b',
     uiAccentSoft: 'rgba(255, 212, 107, 0.22)',
     uiGlow: 'rgba(255, 110, 102, 0.42)'
+  },
+  cyber: {
+    id: 'cyber',
+    name: '赛博霓虹',
+    swatch: 'linear-gradient(135deg, #00f5ff, #c84bff)',
+    bgTop: '#040516',
+    bgBottom: '#16092e',
+    treeCore: '#7ef9ff',
+    treeEdge: '#8a52ff',
+    ribbon: '#ff3dc8',
+    star: '#99fbff',
+    auroraA: '#00e5ff',
+    auroraB: '#d926ff',
+    ornaments: ['#00f5ff', '#ff47d0', '#9f6bff', '#fff066', '#4dffb8'],
+    fireworkColors: ['#00f5ff', '#ff47d0', '#a96bff', '#4dffb8', '#ffe652'],
+    skeletonColor: '#00f5ff',
+    bloomStrength: 0.49,
+    uiAccent: '#4ff3ff',
+    uiAccentSoft: 'rgba(79, 243, 255, 0.22)',
+    uiGlow: 'rgba(217, 38, 255, 0.45)'
   }
 };
 

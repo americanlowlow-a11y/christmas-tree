@@ -5,6 +5,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { THEMES, type ThemeId } from '../config/themes';
+import { TREE_STYLES, type TreeStyleId } from '../config/styles';
 import { AURORA_FRAGMENT_SHADER, AURORA_VERTEX_SHADER } from './shaders/treeShaders';
 import { ParticleTree } from './ParticleTree';
 import { OrnamentsAndStar } from './OrnamentsAndStar';
@@ -41,6 +42,8 @@ export class ChristmasScene {
   private readonly targetAuroraA = new THREE.Color();
   private readonly targetAuroraB = new THREE.Color();
   private targetBloomStrength: number;
+  private styleBloomScale: number;
+  private lastPortraitMode: boolean;
 
   private readonly raycaster = new THREE.Raycaster();
   private readonly tmpSpherical = new THREE.Spherical();
@@ -60,7 +63,12 @@ export class ChristmasScene {
   private elapsed = 0;
   private readonly isMobile: boolean;
 
-  constructor(container: HTMLElement, initialTheme: ThemeId, onFireworkBurst?: () => void) {
+  constructor(
+    container: HTMLElement,
+    initialStyle: TreeStyleId,
+    initialTheme: ThemeId,
+    onFireworkBurst?: () => void
+  ) {
     this.isMobile =
       window.matchMedia('(max-width: 768px)').matches ||
       /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
@@ -73,8 +81,9 @@ export class ChristmasScene {
     const aspect = width / Math.max(1, height);
 
     this.camera = new THREE.PerspectiveCamera(44, aspect, 0.1, 220);
-    const idealZ = aspect < 0.85 ? THREE.MathUtils.clamp(12.2 / aspect, 19.5, 27.0) : 17.6;
-    this.camera.position.set(0, aspect < 0.85 ? 1.6 : 1.9, idealZ);
+    this.lastPortraitMode = aspect < 0.85;
+    const idealZ = this.lastPortraitMode ? THREE.MathUtils.clamp(12.2 / aspect, 19.5, 27.0) : 17.6;
+    this.camera.position.set(0, this.lastPortraitMode ? 1.6 : 1.9, idealZ);
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -123,6 +132,7 @@ export class ChristmasScene {
     this.targetAuroraA.set(palette.auroraA);
     this.targetAuroraB.set(palette.auroraB);
     this.targetBloomStrength = palette.bloomStrength;
+    this.styleBloomScale = TREE_STYLES[initialStyle].bloomScale;
 
     this.auroraMat = new THREE.ShaderMaterial({
       vertexShader: AURORA_VERTEX_SHADER,
@@ -150,8 +160,8 @@ export class ChristmasScene {
     const ornamentCount = this.isMobile ? 110 : 180;
     const snowCount = this.isMobile ? 1300 : 2800;
 
-    this.tree = new ParticleTree(particleCount, initialTheme, pixelRatio);
-    this.ornaments = new OrnamentsAndStar(ornamentCount, initialTheme);
+    this.tree = new ParticleTree(particleCount, initialStyle, initialTheme, pixelRatio);
+    this.ornaments = new OrnamentsAndStar(ornamentCount, initialStyle, initialTheme);
     this.snow = new SnowSystem(snowCount, pixelRatio);
     this.fireworks = new FireworkSystem(initialTheme, pixelRatio, onFireworkBurst);
     this.photoRing = new PhotoRing(initialTheme);
@@ -219,6 +229,12 @@ export class ChristmasScene {
     return new THREE.Points(geo, mat);
   }
 
+  setStyle(styleId: TreeStyleId): void {
+    this.styleBloomScale = TREE_STYLES[styleId].bloomScale;
+    this.tree.setStyle(styleId);
+    this.ornaments.setStyle(styleId);
+  }
+
   setTheme(themeId: ThemeId): void {
     const palette = THEMES[themeId];
     this.targetBgTop.set(palette.bgTop);
@@ -279,11 +295,15 @@ export class ChristmasScene {
     this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
 
-    // 切换横竖屏时自动平滑调整最佳观赏距离，确保整棵树完整居中不裁边
-    const desiredDist = aspect < 0.85 ? THREE.MathUtils.clamp(12.2 / aspect, 19.5, 27.0) : 17.6;
-    this.controls.target.y = aspect < 0.85 ? 0.9 : 1.1;
-    const dir = this.camera.position.clone().sub(this.controls.target).normalize();
-    this.camera.position.copy(this.controls.target).addScaledVector(dir, desiredDist);
+    // 仅当横竖屏状态跨过阈值时自动调整最佳观赏距离，不打断桌面用户滚轮缩放
+    const isPortrait = aspect < 0.85;
+    if (isPortrait !== this.lastPortraitMode || isPortrait) {
+      this.lastPortraitMode = isPortrait;
+      const desiredDist = isPortrait ? THREE.MathUtils.clamp(12.2 / aspect, 19.5, 27.0) : 17.6;
+      this.controls.target.y = isPortrait ? 0.9 : 1.1;
+      const dir = this.camera.position.clone().sub(this.controls.target).normalize();
+      this.camera.position.copy(this.controls.target).addScaledVector(dir, desiredDist);
+    }
 
     this.renderer.setPixelRatio(pixelRatio);
     this.renderer.setSize(width, height);
@@ -381,7 +401,7 @@ export class ChristmasScene {
     if (this.useBloom) {
       this.bloomPass.strength = THREE.MathUtils.lerp(
         this.bloomPass.strength,
-        this.targetBloomStrength + audio.beat * 0.12,
+        this.targetBloomStrength * this.styleBloomScale + audio.beat * 0.12,
         Math.min(1, safeDt * 6)
       );
       this.composer.render();

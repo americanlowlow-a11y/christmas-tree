@@ -1,6 +1,7 @@
 import './styles/main.css';
 import { THEMES } from './config/themes';
-import { AppStore } from './state/store';
+import { TREE_STYLES, type TreeStyleId } from './config/styles';
+import { AppStore, encodeShareHash } from './state/store';
 import { ChristmasScene } from './scene/ChristmasScene';
 import { ChristmasAudioEngine } from './audio/ChristmasAudioEngine';
 import { GestureManager } from './gesture/GestureManager';
@@ -15,7 +16,7 @@ function bootstrap(): void {
   const initialState = store.getState();
 
   const audio = new ChristmasAudioEngine();
-  const scene = new ChristmasScene(canvasRoot, initialState.themeId, () => {
+  const scene = new ChristmasScene(canvasRoot, initialState.styleId, initialState.themeId, () => {
     audio.playFireworkBurst();
   });
 
@@ -53,6 +54,26 @@ function bootstrap(): void {
     }
   });
   gesture.setSkeletonColor(THEMES[initialState.themeId].skeletonColor);
+
+  const switchStyle = (styleId: TreeStyleId) => {
+    const wasSame = store.getState().styleId === styleId;
+    store.selectStyle(styleId, true);
+    if (store.getState().scatterTarget > 0.5) {
+      store.set('scatterTarget', 0);
+    }
+    audio.playChime(wasSame ? 0 : 2);
+    const spec = TREE_STYLES[styleId];
+    ui.showToast(`已切换「${spec.name}」· ${spec.tagline}`);
+    try {
+      const nextState = store.getState();
+      const nextHash = window.location.hash.startsWith('#card=')
+        ? encodeShareHash(nextState.themeId, nextState.card, nextState.styleId)
+        : '';
+      window.history.replaceState(null, '', `?style=${styleId}${nextHash}`);
+    } catch {
+      // file:// 下忽略 history 限制
+    }
+  };
 
   ui = new OverlayUI(store, scene.photoRing, {
     onStartExperience: () => {
@@ -128,6 +149,7 @@ function bootstrap(): void {
         }
       });
     },
+    onSelectStyle: switchStyle,
     onUploadPhotos: async (files) => {
       const res = await scene.photoRing.addUserFiles(files);
       if (res.added > 0) {
@@ -175,11 +197,15 @@ function bootstrap(): void {
       scene.fireworks.launchSalvo(4);
     },
     onToggleAudio: () => {
-      void audio.toggle().then((playing) => store.set('audioPlaying', playing));
+      void audio
+        .toggle()
+        .then((playing) => store.set('audioPlaying', playing))
+        .catch(() => store.set('audioPlaying', false));
     },
     onTogglePureMode: () => {
       store.set('pureMode', !store.getState().pureMode);
     },
+    onSelectStyle: switchStyle,
     onCloseOverlays: () => {
       ui.closeAllModals();
     }
@@ -187,7 +213,9 @@ function bootstrap(): void {
 
   // 状态同步到 3D 场景与手势骨骼配色
   store.subscribe((state, key) => {
-    if (key === 'themeId') {
+    if (key === 'styleId') {
+      scene.setStyle(state.styleId);
+    } else if (key === 'themeId') {
       scene.setTheme(state.themeId);
       gesture.setSkeletonColor(THEMES[state.themeId].skeletonColor);
     } else if (key === 'scatterTarget') {
@@ -214,7 +242,7 @@ function bootstrap(): void {
   const animate = (now: number) => {
     requestAnimationFrame(animate);
     if (pageHidden) return;
-    const dt = (now - lastTime) / 1000;
+    const dt = Math.max(0, (now - lastTime) / 1000);
     lastTime = now;
 
     gesture.tick(now);

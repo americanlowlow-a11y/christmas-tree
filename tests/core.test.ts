@@ -4,8 +4,16 @@ import {
   HandGestureStateMachine,
   type HandLandmark
 } from '../src/gesture/handClassifier';
-import { decodeShareHash, encodeShareHash, DEFAULT_CARD } from '../src/state/store';
+import {
+  decodeShareHash,
+  decodeStyleFromQuery,
+  encodeShareHash,
+  DEFAULT_CARD
+} from '../src/state/store';
 import { THEME_ORDER, THEMES, isValidThemeId } from '../src/config/themes';
+import { STYLE_ORDER, TREE_STYLES, isValidStyleId } from '../src/config/styles';
+import { fillStyleParticles, generateOrnamentPositions } from '../src/scene/treeGenerators';
+import { bakeMorphSnapshot } from '../src/scene/ParticleTree';
 import { CHRISTMAS_TRACKS, midiToFreq } from '../src/audio/melodies';
 
 function makeHand(spec: {
@@ -131,19 +139,38 @@ describe('21 点手部骨骼手势分类与防抖状态机', () => {
 });
 
 describe('祝福贺卡 URL Hash 分享编解码与安全容错', () => {
-  it('支持中文祝福语与主题完整往返编解码', () => {
-    const hash = encodeShareHash('aurora', {
-      title: '平安夜快乐 ✨',
-      message: '愿漫天极光与星海照亮你的 2027！',
-      signature: '你的好朋友'
-    });
+  it('支持中文祝福语、样式与主题完整往返编解码及旧链接向后兼容', () => {
+    const hash = encodeShareHash(
+      'cyber',
+      {
+        title: '平安夜快乐 ✨',
+        message: '愿漫天极光与星海照亮你的 2027！',
+        signature: '你的好朋友'
+      },
+      'heart'
+    );
     expect(hash.startsWith('#card=')).toBe(true);
 
     const decoded = decodeShareHash(hash);
-    expect(decoded?.themeId).toBe('aurora');
+    expect(decoded?.themeId).toBe('cyber');
+    expect(decoded?.styleId).toBe('heart');
     expect(decoded?.card?.title).toBe('平安夜快乐 ✨');
     expect(decoded?.card?.message).toBe('愿漫天极光与星海照亮你的 2027！');
     expect(decoded?.card?.signature).toBe('你的好朋友');
+
+    // 旧版链接（无 st 字段）应仍能正常解析且不报错
+    const legacy = btoa(JSON.stringify({ t: 'aurora', h: 'Hello', m: 'Hi', s: 'Me' }))
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/g, '');
+    const legacyDecoded = decodeShareHash(`#card=${legacy}`);
+    expect(legacyDecoded?.themeId).toBe('aurora');
+    expect(legacyDecoded?.styleId).toBeUndefined();
+
+    // Query 直达样式解析与防原型链键
+    expect(decodeStyleFromQuery('?style=heart')).toBe('heart');
+    expect(decodeStyleFromQuery('?tree=cyber')).toBe('cyber');
+    expect(decodeStyleFromQuery('?style=toString')).toBeNull();
   });
 
   it('面对畸形或损坏的 Hash 安全返回 null 不崩溃', () => {
@@ -177,9 +204,9 @@ describe('祝福贺卡 URL Hash 分享编解码与安全容错', () => {
   });
 });
 
-describe('主题调色板与离线圣诞乐谱完整性', () => {
-  it('四大主题全部注册且参数有效', () => {
-    expect(THEME_ORDER).toHaveLength(4);
+describe('主题调色板、5 款造型生成器与离线圣诞乐谱完整性', () => {
+  it('五大主题全部注册且参数位于防过曝安全区间', () => {
+    expect(THEME_ORDER).toHaveLength(5);
     for (const id of THEME_ORDER) {
       expect(isValidThemeId(id)).toBe(true);
       const t = THEMES[id];
@@ -189,6 +216,64 @@ describe('主题调色板与离线圣诞乐谱完整性', () => {
       expect(t.bloomStrength).toBeLessThanOrEqual(0.65);
     }
     expect(isValidThemeId('unknown')).toBe(false);
+  });
+
+  it('5 款高定圣诞树样式注册完整、拦截原型链键且包围盒无 NaN/穿模', () => {
+    expect(STYLE_ORDER).toHaveLength(5);
+    expect(isValidStyleId('toString')).toBe(false);
+    expect(isValidStyleId('constructor')).toBe(false);
+
+    const sampleCount = 1200;
+    const pos = new Float32Array(sampleCount * 3);
+    const params = new Float32Array(sampleCount * 4);
+
+    for (const styleId of STYLE_ORDER) {
+      const spec = TREE_STYLES[styleId];
+      expect(isValidStyleId(styleId)).toBe(true);
+      expect(isValidThemeId(spec.defaultTheme)).toBe(true);
+
+      fillStyleParticles(styleId, sampleCount, pos, params);
+      for (let i = 0; i < sampleCount; i += 1) {
+        const x = pos[i * 3];
+        const y = pos[i * 3 + 1];
+        const z = pos[i * 3 + 2];
+        const layer = params[i * 4 + 2];
+        expect(Number.isFinite(x)).toBe(true);
+        expect(Number.isFinite(y)).toBe(true);
+        expect(Number.isFinite(z)).toBe(true);
+        // 树体主结构半径严格小于照片星环轨道（底环 layer=3 允许略宽于底座）
+        if (layer !== 3) {
+          expect(Math.hypot(x, z)).toBeLessThan(4.2);
+        }
+        expect(y).toBeGreaterThan(-5.0);
+        expect(y).toBeLessThan(5.8);
+      }
+
+      const ornaments = generateOrnamentPositions(styleId, 60);
+      expect(ornaments).toHaveLength(60);
+      for (const pt of ornaments) {
+        expect(Number.isFinite(pt.x) && Number.isFinite(pt.y) && Number.isFinite(pt.z)).toBe(true);
+        expect(Math.hypot(pt.x, pt.z)).toBeLessThan(4.1);
+      }
+    }
+  });
+
+  it('守卫测试：连点中途烤回 Morph 快照绝不将离散 layer 枚举混成非法中间值', () => {
+    const fromPos = new Float32Array([1, 0, 0, 2, 1, 0]);
+    const toPos = new Float32Array([3, 2, 0, 0, 4, 2]);
+    // 粒子0：layer 0 -> 5，粒子1：layer 4 -> 1
+    const fromParams = new Float32Array([1, 0.2, 0, 0.1, 2, 0.8, 4, 0.9]);
+    const toParams = new Float32Array([2, 0.6, 5, 0.7, 1, 0.2, 1, 0.3]);
+
+    // m < 0.5 应保留源 layer（0 与 4），绝不能插值出 2.0 错落入星尘层
+    bakeMorphSnapshot(fromPos, toPos, fromParams, toParams, 0.42);
+    expect(fromParams[2]).toBe(0);
+    expect(fromParams[6]).toBe(4);
+
+    // m >= 0.5 应阶跃到目标 layer（5 与 1）
+    bakeMorphSnapshot(fromPos, toPos, fromParams, toParams, 0.65);
+    expect(fromParams[2]).toBe(5);
+    expect(fromParams[6]).toBe(1);
   });
 
   it('内置 3 首经典圣诞曲目时值与 MIDI 频率合法', () => {

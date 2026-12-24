@@ -1,0 +1,26 @@
+{
+  "name": "lumina-noel-christmas-tree",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "3D 流光粒子圣诞树：全 GPU 粒子辉光、21 点骨骼手势、离线编曲律动、发光照片星环与定制贺卡",
+  "scripts": {
+    "setup:models": "node scripts/sync-models.mjs",
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "node scripts/sync-models.mjs && tsc --noEmit && vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 8765"
+  },
+  "dependencies": {
+    "@mediapipe/tasks-vision": "^0.10.21",
+    "three": "^0.172.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.172.0",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.0",
+    "vite-plugin-singlefile": "^2.2.0",
+    "vitest": "^3.0.5"
+  }
+}

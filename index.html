@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>流光星语 · 3D 圣诞树</title>
+  </head>
+  <body>
+    <div id="canvas-root" aria-label="3D 动态流光粒子圣诞树舞台"></div>
+
+    <!-- 顶部发光祝福语（纯净录屏模式下仍优雅保留） -->
+    <header id="greeting-header" class="greeting-header">
+      <button id="btn-open-envelope" class="greeting-trigger" type="button" title="展开圣诞信封贺卡">
+        <h1 id="greeting-title" class="greeting-title">Merry Christmas</h1>
+        <p id="greeting-message" class="greeting-message"></p>
+        <span id="greeting-signature" class="greeting-signature"></span>
+      </button>
+    </header>
+
+    <!-- 首屏仪式感点亮蒙层（首次点击同步解锁音频） -->
+    <div id="splash-overlay" class="splash-overlay">
+      <div class="splash-card">
+        <div class="splash-badge">平安夜限定 · 3D</div>
+        <h2 class="splash-heading">点亮专属圣诞星光</h2>
+        <p class="splash-desc">
+          拖动旋转视角 · 点击夜空放烟花 · 开启手势隔空控树与看照片
+        </p>
+        <button id="btn-start-experience" class="splash-cta" type="button">
+          点亮圣诞树
+        </button>
+      </div>
+    </div>
+
+    <!-- 21 点鎏金手部骨骼预览 HUD -->
+    <aside id="gesture-hud" class="gesture-hud hidden" aria-label="手势识别预览">
+      <div class="gesture-hud-top">
+        <span id="gesture-status-dot" class="status-dot"></span>
+        <span id="gesture-status-badge" class="gesture-badge">待开启</span>
+        <button id="btn-hide-hud" class="icon-mini-btn" type="button" title="折叠预览窗口">×</button>
+      </div>
+      <div class="gesture-canvas-wrap">
+        <video id="gesture-video" class="sr-only-video" playsinline muted></video>
+        <canvas id="gesture-canvas" width="224" height="168"></canvas>
+      </div>
+      <div class="gesture-legend">
+        <span>张手·散开</span>
+        <span>握拳·成树</span>
+        <span>移掌·旋转</span>
+        <span>捏合·看图</span>
+      </div>
+    </aside>
+
+    <!-- 底部极简毛玻璃悬浮控制栏 -->
+    <nav id="control-dock" class="control-dock hidden" aria-label="圣诞树控制台">
+      <div class="dock-group">
+        <button id="btn-music-toggle" class="dock-btn" type="button" title="播放或暂停音乐 (M)">
+          <svg viewBox="0 0 24 24" class="dock-icon" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M9 18V5l12-2v13" stroke-linecap="round" stroke-linejoin="round" />
+            <circle cx="6" cy="18" r="3" />
+            <circle cx="18" cy="16" r="3" />
+          </svg>
+          <span id="label-music">播放</span>
+        </button>
+        <button id="btn-music-next" class="dock-btn dock-btn-sub" type="button" title="切换下一首圣诞曲目">
+          <svg viewBox="0 0 24 24" class="dock-icon" fill="none" stroke="currentColor" stroke-width="1.8">
+            <polygon points="5 4 15 12 5 20 5 4" stroke-linejoin="round" />
+            <line x1="19" y1="5" x2="19" y2="19" stroke-linecap="round" />
+          </svg>
+          <span>切歌</span>
+        </button>
+        <button id="btn-music-upload" class="dock-btn dock-btn-sub" type="button" title="导入本地音乐随节奏律动">
+          <svg viewBox="0 0 24 24" class="dock-icon" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M12 16V4m0 0-4 4m4-4 4 4M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <span>选曲</span>
+        </button>
+        <input id="input-audio-file" type="file" accept="audio/*" hidden />
+      </div>
+
+      <div class="dock-divider"></div>
+
+      <div class="dock-group">
+        <button id="btn-scatter" class="dock-btn" type="button" title="炸裂星海或聚拢成树 (空格)">
+          <svg viewBox="0 0 24 24" class="dock-icon" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1m0-12.8-2.1 2.1m-8.6 8.6-2.1 2.1" stroke-linecap="round" />
+          </svg>
+          <span id="label-scatter">散开</span>
+        </button>
+        <button id="btn-firework" class="dock-btn" type="button" title="放飞漫天绚丽烟花 (F)">
+          <svg viewBox="0 0 24 24" class="dock-icon" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M12 2v5m0 10v5M2 12h5m10 0h5M4.9 4.9l3.5 3.5m7.2 7.2 3.5 3.5m0-14.2-3.5 3.5m-7.2 7.2-3.5 3.5" stroke-linecap="round" />
+            <circle cx="12" cy="12" r="2.2" />
+          </svg>
+          <span>烟花</span>
+        </button>
+        <button id="btn-gesture" class="dock-btn" type="button" title="开启 21 点骨骼摄像头手势">
+          <svg viewBox="0 0 24 24" class="dock-icon" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M18 11V6a1.5 1.5 0 0 0-3 0v3M15 9V4.5a1.5 1.5 0 0 0-3 0V9m0 0V5.5a1.5 1.5 0 0 0-3 0V11m0 0V9a1.5 1.5 0 0 0-3 0v5.5A6.5 6.5 0 0 0 12.5 21h1a6.5 6.5 0 0 0 6.5-6.5V11a1.5 1.5 0 0 0-2 0Z" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <span id="label-gesture">手势</span>
+        </button>
+      </div>
+
+      <div class="dock-divider"></div>
+
+      <!-- 四大氛围主题快捷光点 -->
+      <div id="theme-swatches" class="theme-swatches" role="group" aria-label="切换主题氛围"></div>
+
+      <div class="dock-divider"></div>
+
+      <div class="dock-group">
+        <button id="btn-photos" class="dock-btn" type="button" title="添加或管理发光照片星环">
+          <svg viewBox="0 0 24 24" class="dock-icon" fill="none" stroke="currentColor" stroke-width="1.8">
+            <rect x="3" y="4" width="18" height="16" rx="2.5" />
+            <circle cx="8.5" cy="9.5" r="1.5" />
+            <path d="m21 15-5-5L5 20" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <span>照片</span>
+        </button>
+        <input id="input-photo-files" type="file" accept="image/*" multiple hidden />
+
+        <button id="btn-card-edit" class="dock-btn" type="button" title="编辑专属祝福语与贺卡">
+          <svg viewBox="0 0 24 24" class="dock-icon" fill="none" stroke="currentColor" stroke-width="1.8">
+            <rect x="3" y="5" width="18" height="14" rx="2" />
+            <path d="m3 7 9 6 9-6" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <span>贺卡</span>
+        </button>
+
+        <button id="btn-pure-mode" class="dock-btn" type="button" title="隐藏控制栏进入纯净录屏模式 (H)">
+          <svg viewBox="0 0 24 24" class="dock-icon" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M2 12s3.8-7 10-7 10 7 10 7-3.8 7-10 7S2 12 2 12Z" />
+            <circle cx="12" cy="12" r="2.8" />
+          </svg>
+          <span>清屏</span>
+        </button>
+      </div>
+    </nav>
+
+    <!-- 清屏录屏模式退出悬浮圆钮 -->
+    <button id="btn-exit-pure" class="exit-pure-btn hidden" type="button" title="退出清屏模式 (H)">
+      显示菜单
+    </button>
+
+    <!-- 当前播放曲目轻量角标 -->
+    <div id="track-pill" class="track-pill hidden">
+      <span class="eq-bars" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span id="track-pill-name">We Wish You a Merry Christmas</span>
+    </div>
+
+    <!-- 照片星环管理抽屉弹窗 -->
+    <div id="photo-manager-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="照片星环管理">
+      <div class="glass-modal">
+        <div class="modal-header">
+          <h3>照片星环</h3>
+          <button id="btn-close-photo-mgr" class="icon-close-btn" type="button">×</button>
+        </div>
+        <p class="modal-sub">最多可挂 12 张照片环绕圣诞树，点击相框或隔空捏合就能放大查看（照片只留在你的设备里，绝不上传）。</p>
+        <div class="photo-mgr-actions">
+          <button id="btn-add-more-photos" class="primary-btn" type="button">添加照片</button>
+          <button id="btn-reset-photos" class="ghost-btn" type="button">恢复默认</button>
+        </div>
+        <div id="photo-thumb-grid" class="photo-thumb-grid"></div>
+      </div>
+    </div>
+
+    <!-- 高清回忆照片灯箱 -->
+    <div id="photo-lightbox" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="照片回忆预览">
+      <div class="lightbox-card">
+        <button id="btn-lightbox-close" class="icon-close-btn lightbox-close" type="button">×</button>
+        <div class="lightbox-stage">
+          <button id="btn-lightbox-prev" class="lightbox-nav" type="button" aria-label="上一张">‹</button>
+          <img id="lightbox-img" alt="圣诞星环回忆照片" />
+          <button id="btn-lightbox-next" class="lightbox-nav" type="button" aria-label="下一张">›</button>
+        </div>
+        <div class="lightbox-footer">
+          <input id="lightbox-caption-input" class="caption-input" type="text" maxlength="80" placeholder="写一句这一刻的温暖回忆..." />
+          <span id="lightbox-counter" class="lightbox-counter">1 / 6</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 烫金圣诞信封贺卡观赏弹窗 -->
+    <div id="envelope-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="圣诞贺卡信封">
+      <div class="envelope-card">
+        <button id="btn-close-envelope" class="icon-close-btn" type="button">×</button>
+        <div class="envelope-ornament">✦ 平安夜限定祝福 ✦</div>
+        <h3 id="envelope-title" class="envelope-title"></h3>
+        <p id="envelope-message" class="envelope-message"></p>
+        <div id="envelope-signature" class="envelope-signature"></div>
+        <div class="envelope-actions">
+          <button id="btn-envelope-to-edit" class="ghost-btn" type="button">编辑祝福语</button>
+          <button id="btn-envelope-copy-link" class="primary-btn" type="button">复制祝福链接</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 祝福语编辑弹窗 -->
+    <div id="card-editor-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="编辑专属贺卡">
+      <div class="glass-modal">
+        <div class="modal-header">
+          <h3>定制专属圣诞贺卡</h3>
+          <button id="btn-close-card-editor" class="icon-close-btn" type="button">×</button>
+        </div>
+        <div class="form-field">
+          <label for="input-card-title">顶部标题</label>
+          <input id="input-card-title" type="text" maxlength="48" placeholder="例如：Merry Christmas" />
+        </div>
+        <div class="form-field">
+          <label for="input-card-message">祝福正文</label>
+          <textarea id="input-card-message" rows="3" maxlength="200" placeholder="写下你想送出的冬日祝福..."></textarea>
+        </div>
+        <div class="form-field">
+          <label for="input-card-signature">专属署名</label>
+          <input id="input-card-signature" type="text" maxlength="40" placeholder="例如：致最特别的你" />
+        </div>
+        <div class="modal-footer-actions">
+          <button id="btn-copy-share-link" class="ghost-btn" type="button">复制专属祝福链接</button>
+          <button id="btn-save-card" class="primary-btn" type="button">保存生效</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 底部轻柔提示气泡 -->
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
